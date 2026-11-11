@@ -47,13 +47,18 @@ inputs:
     required: false
     default: '180'
 
+  fail-on:
+    description: 'Fail when a finding reaches this severity: critical, high, medium, low. Empty disables the gate.'
+    required: false
+    default: ''
+
 outputs:
   findings-file:
     description: 'Absolute path to the findings output file (only set when output-file is provided).'
     value: ${{ steps.scan.outputs.findings-file }}
 
   exit-code:
-    description: 'Exit code from the Gerion CLI (0 = success, 1 = execution error).'
+    description: 'CLI exit code: 0 = success, 1 = execution error, 2 = invalid usage, 3 = findings threshold, 4 = API delivery failure.'
     value: ${{ steps.scan.outputs.exit-code }}
 
 runs:
@@ -66,65 +71,70 @@ runs:
       env:
         GERION_API_URL: ${{ inputs.api-url }}
         GERION_API_KEY: ${{ inputs.api-key }}
+        GERION_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_SCAN_TYPE: ${{ inputs.scan-type }}
+        INPUT_CODE_PATH: ${{ inputs.code-path }}
+        INPUT_OUTPUT_FORMAT: ${{ inputs.output-format }}
+        INPUT_OUTPUT_FILE: ${{ inputs.output-file }}
+        INPUT_LOG_LEVEL: ${{ inputs.log-level }}
+        INPUT_TIMEOUT: ${{ inputs.timeout }}
       run: |
         IMAGE="ghcr.io/gerion-appsec/gerion-cli:latest"
 
-        # Resolve the scan command
-        # Note: inside the Docker image the binary is 'gerion' (ENTRYPOINT).
-        # Arguments are passed directly after the image name.
-        case "${{ inputs.scan-type }}" in
+        case "$INPUT_SCAN_TYPE" in
           all)     SCAN_CMD="scan-all" ;;
           secrets) SCAN_CMD="secrets-scan" ;;
           sca)     SCAN_CMD="sca-scan" ;;
           iac)     SCAN_CMD="iac-scan" ;;
           sast)    SCAN_CMD="sast-scan" ;;
           *)
-            echo "::error::Unknown scan-type '${{ inputs.scan-type }}'. Valid options: all, secrets, sca, iac, sast"
-            exit 1
+            echo "::error::Unknown scan-type. Valid options: all, secrets, sca, iac, sast"
+            echo "exit-code=2" >> "$GITHUB_OUTPUT"
+            exit 2
             ;;
         esac
 
-        # Resolve code path (absolute)
-        CODE_PATH="${GITHUB_WORKSPACE}/${{ inputs.code-path }}"
-        CODE_PATH="$(realpath "$CODE_PATH")"
+        # Mount the workspace so output paths stay relative to it, including
+        # when only a subdirectory is scanned.
+        CODE_PATH="/code/$INPUT_CODE_PATH"
+        EXTRA_FLAGS=()
+        if [ -n "$INPUT_OUTPUT_FORMAT" ]; then
+          EXTRA_FLAGS+=(--format "$INPUT_OUTPUT_FORMAT")
+        fi
+        if [ -n "$INPUT_OUTPUT_FILE" ]; then
+          EXTRA_FLAGS+=(--output-file "/code/$INPUT_OUTPUT_FILE")
+          echo "findings-file=${GITHUB_WORKSPACE}/${INPUT_OUTPUT_FILE}" >> "$GITHUB_OUTPUT"
+        fi
+        EXTRA_FLAGS+=(--log-level "$INPUT_LOG_LEVEL" --timeout "$INPUT_TIMEOUT")
 
-        # Build optional flags
-        EXTRA_FLAGS=""
-
-        if [ -n "${{ inputs.output-format }}" ]; then
-          EXTRA_FLAGS="$EXTRA_FLAGS --format ${{ inputs.output-format }}"
+        EVENT_FLAGS=()
+        if [ -n "${GITHUB_EVENT_PATH:-}" ] && [ -f "$GITHUB_EVENT_PATH" ]; then
+          EVENT_FLAGS+=(--mount "type=bind,source=$GITHUB_EVENT_PATH,target=/tmp/gerion-github-event.json,readonly")
+          EVENT_FLAGS+=(-e GITHUB_EVENT_PATH=/tmp/gerion-github-event.json)
         fi
 
-        if [ -n "${{ inputs.output-file }}" ]; then
-          EXTRA_FLAGS="$EXTRA_FLAGS --output-file /code/${{ inputs.output-file }}"
-          echo "findings-file=${GITHUB_WORKSPACE}/${{ inputs.output-file }}" >> "$GITHUB_OUTPUT"
-        fi
-
-        if [ -n "$GERION_API_URL" ]; then
-          EXTRA_FLAGS="$EXTRA_FLAGS --api-url $GERION_API_URL"
-        fi
-
-        if [ -n "$GERION_API_KEY" ]; then
-          EXTRA_FLAGS="$EXTRA_FLAGS --api-key $GERION_API_KEY"
-        fi
-
-        EXTRA_FLAGS="$EXTRA_FLAGS --log-level ${{ inputs.log-level }}"
-        EXTRA_FLAGS="$EXTRA_FLAGS --timeout ${{ inputs.timeout }}"
-
-        # Run the scan — arguments are passed to the 'gerion' ENTRYPOINT
-        docker run --rm --user $(id -u):$(id -g) \
-          -v "${CODE_PATH}:/code" \
+        # Capture the CLI status even under the runner's bash -e -o pipefail.
+        EXIT_CODE=0
+        docker run --rm --user "$(id -u):$(id -g)" \
+          -v "${GITHUB_WORKSPACE}:/code" \
+          -e GERION_API_URL -e GERION_API_KEY -e GERION_FAIL_ON \
+          -e GERION_CLIENT_ID -e GERION_REPO_NAME -e GERION_BRANCH_NAME \
+          -e GERION_COMMIT_HASH -e GERION_BUILD_ID \
+          -e GITHUB_ACTIONS \
           -e GITHUB_REPOSITORY \
           -e GITHUB_REF_NAME \
           -e GITHUB_HEAD_REF \
           -e GITHUB_SHA \
+          -e GITHUB_WORKFLOW_SHA \
           -e GITHUB_ACTOR \
+          -e GITHUB_RUN_ID \
           -e GITHUB_RUN_ATTEMPT \
           -e GITHUB_SERVER_URL \
+          -e GITHUB_EVENT_NAME \
           -e GITHUB_WORKSPACE=/code \
+          "${EVENT_FLAGS[@]}" \
           "$IMAGE" \
-          "$SCAN_CMD" /code $EXTRA_FLAGS
+          "$SCAN_CMD" "$CODE_PATH" "${EXTRA_FLAGS[@]}" || EXIT_CODE=$?
 
-        EXIT_CODE=$?
         echo "exit-code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
-        exit $EXIT_CODE
+        exit "$EXIT_CODE"
