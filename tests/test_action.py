@@ -76,6 +76,13 @@ class ActionTests(unittest.TestCase):
         self.assertIn(f"type=bind,source={event_file},target=/tmp/gerion-github-event.json,readonly", args)
         self.assertIn("GITHUB_EVENT_PATH=/tmp/gerion-github-event.json", args)
 
+    def test_cbom_has_no_format(self):
+        result, args, _, _, _ = self.run_action(INPUT_SCAN_TYPE="cbom")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("cbom-scan", args)
+        self.assertNotIn("--format", args)
+        self.assertIn("/code/results with spaces.json", args)
+
     def test_missing_event_does_not_add_mount(self):
         _, args, _, _, _ = self.run_action(event=False)
         self.assertNotIn("--mount", args)

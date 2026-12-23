@@ -15,7 +15,7 @@ Official GitHub Action for running [Gerion](https://gerion.dev) security scans i
 
 | Input | Required | Default | Description |
 |---|---|---|---|
-| `scan-type` | No | `all` | `all` \| `secrets` \| `sca` \| `iac` \| `sast` |
+| `scan-type` | No | `all` | `all` \| `secrets` \| `sca` \| `iac` \| `sast` \| `cbom` (cryptographic inventory of Java, Kotlin and Python code; needs CLI 2.1.0) |
 | `code-path` | No | `.` | Path to scan, relative to `GITHUB_WORKSPACE` |
 | `api-url` | No | — | Gerion API Gateway URL |
 | `api-key` | No | — | Gerion M2M API key |

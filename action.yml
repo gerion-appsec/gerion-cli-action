@@ -1,5 +1,5 @@
 name: 'Gerion Security Scan'
-description: 'Run SAST, SCA, IaC, and secrets scanning with Gerion CLI'
+description: 'Run SAST, SCA, IaC, secrets and cryptographic inventory (CBOM) scans with Gerion CLI'
 author: 'gerion-appsec'
 
 branding:
@@ -8,7 +8,7 @@ branding:
 
 inputs:
   scan-type:
-    description: 'Type of scan to run. Options: all, secrets, sca, iac, sast'
+    description: 'Type of scan to run. Options: all, secrets, sca, iac, sast, cbom'
     required: false
     default: 'all'
 
@@ -28,7 +28,7 @@ inputs:
     default: ''
 
   output-format:
-    description: 'Output format for local artifact. Options: json, markdown, sarif. Leave empty to skip file output.'
+    description: 'Output format for local artifact. Options: json, markdown, sarif. Leave empty to skip file output. Ignored with scan-type cbom, which writes CycloneDX JSON.'
     required: false
     default: ''
 
@@ -87,8 +87,9 @@ runs:
           sca)     SCAN_CMD="sca-scan" ;;
           iac)     SCAN_CMD="iac-scan" ;;
           sast)    SCAN_CMD="sast-scan" ;;
+          cbom)    SCAN_CMD="cbom-scan" ;;
           *)
-            echo "::error::Unknown scan-type. Valid options: all, secrets, sca, iac, sast"
+            echo "::error::Unknown scan-type. Valid options: all, secrets, sca, iac, sast, cbom"
             echo "exit-code=2" >> "$GITHUB_OUTPUT"
             exit 2
             ;;
@@ -98,7 +99,8 @@ runs:
         # when only a subdirectory is scanned.
         CODE_PATH="/code/$INPUT_CODE_PATH"
         EXTRA_FLAGS=()
-        if [ -n "$INPUT_OUTPUT_FORMAT" ]; then
+        # cbom-scan always writes CycloneDX and has no --format
+        if [ -n "$INPUT_OUTPUT_FORMAT" ] && [ "$INPUT_SCAN_TYPE" != "cbom" ]; then
           EXTRA_FLAGS+=(--format "$INPUT_OUTPUT_FORMAT")
         fi
         if [ -n "$INPUT_OUTPUT_FILE" ]; then
